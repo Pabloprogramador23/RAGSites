@@ -1,0 +1,17 @@
+# Core RAG
+chromadb>=1.1.0
+sentence-transformers>=5.1.1
+google-genai>=1.41.0
+
+# Scraping de Notícias
+playwright>=1.48.0
+
+# Processamento de Documentos
+markitdown[all]>=0.1.3
+python-dotenv>=1.1.1
+
+# Interface
+streamlit>=1.50.0
+
+# Utilitários
+python-dateutil>=2.8.0
