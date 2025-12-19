@@ -11,4 +11,6 @@ CONFIG = NewsScraperConfig(
     author_selector="div.content-publication-data__from",
     paragraph_selectors=["article p.content-text__container", "div.mc-article-body p"],
     container_selectors=["article", "div.mc-article-body"],
+    pagination_type="path",
+    pagination_path="/index/feed/pagina-{page}.ghtml",
 )

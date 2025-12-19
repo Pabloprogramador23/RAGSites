@@ -1,4 +1,4 @@
-from . agenteRAGAbstract import AgentRAGAbstract
+from .agenticRAGAbstract import AgentRAGAbstract
 from . agenticRAGemini import AgentRAGemini
 
 class AgentRAG(AgentRAGAbstract):

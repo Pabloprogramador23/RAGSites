@@ -7,7 +7,8 @@ CONFIG = NewsScraperConfig(
         "https://oestadoce.com.br/category/politica/",
         "https://oestadoce.com.br/category/economia/"
     ],
-    article_link_selector="a[href*='/ultimas/']",
+    article_link_selector="a[href*='/ultimas/'], a[href*='/politica/'], a[href*='/economia/']",
+    link_regex=r'oestadoce\.com\.br/(?!category/)[^/]+/[^/]+',
     title_selector="h1",
     date_selector="time",
     author_selector="div.author a",

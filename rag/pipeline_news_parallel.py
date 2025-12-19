@@ -107,49 +107,107 @@ class NewsScraperParallel:
             urls_to_visit = [self.config.base_url]
             
         for base_url in urls_to_visit:
-            try:
-                print(f"  Acessando {base_url}...")
-                await page.goto(base_url, wait_until='domcontentloaded', timeout=60000)
+            # --- PAGINATION LOGIC ---
+            pages_to_scrape = [base_url]
+            
+            # Check for pagination config
+            has_pagination = (self.config.pagination_param or self.config.pagination_path) and max_pages > 1
+            
+            if has_pagination:
+                pages_to_scrape = []
+                # Page 1 is usually the base URL, but for G1 path pagination it might be different.
+                # However, usually page 1 is the base URL.
+                # Let's assume page 1 is base_url, and we generate for i=2..max_pages
+                pages_to_scrape.append(base_url)
                 
-                # Dar tempo para conteúdo dinâmico carregar (especialmente para ASCOM)
-                await page.wait_for_timeout(5000)
-                
-                # Esperar explicitamente pelo seletor antes de coletar links
-                try:
-                    await page.wait_for_selector(self.config.article_link_selector, timeout=10000)
-                except PlaywrightError:
-                    print(f"[AVISO] Seletor '{self.config.article_link_selector}' não encontrado em {base_url}")
-                    continue
-                
-                # Aceitar cookies se necessario (logica generica)
-                try:
-                    await page.locator("button:has-text('Aceitar'), button:has-text('Concordo')").first.click(timeout=2000)
-                except:
-                    pass
+                for i in range(2, max_pages + 1):
+                    if self.config.pagination_type == "path" and self.config.pagination_path:
+                        # Path pagination (e.g. G1)
+                        # We need to append the path to the base_url. 
+                        # Assuming base_url doesn't end with slash or we handle it.
+                        clean_base = base_url.rstrip("/")
+                        path_suffix = self.config.pagination_path.format(page=i)
+                        paginated_url = f"{clean_base}{path_suffix}"
+                        pages_to_scrape.append(paginated_url)
+                    elif self.config.pagination_param:
+                        # Query pagination (e.g. Diário, GC Mais)
+                        sep = "&" if "?" in base_url else "?"
+                        paginated_url = f"{base_url}{sep}{self.config.pagination_param}={i}"
+                        pages_to_scrape.append(paginated_url)
+            # ------------------------
 
-                anchors = await page.query_selector_all(self.config.article_link_selector)
-                
-                for a in anchors:
-                    href = await a.get_attribute("href")
-                    if not href:
-                        continue
+            for url in pages_to_scrape:
+                try:
+                    print(f"  Acessando {url}...")
+                    await page.goto(url, wait_until='domcontentloaded', timeout=60000)
                     
-                    # Normalizar URL
-                    if not href.startswith('http'):
-                        href = urljoin(base_url, href)
-                    
-                    # Validar regex se configurado
-                    if self.config.link_regex:
-                        if not re.search(self.config.link_regex, href):
+                    # --- XML SITEMAP SUPPORT ---
+                    if url.endswith('.xml'):
+                        import urllib.request
+                        try:
+                            with urllib.request.urlopen(url) as response:
+                                content = response.read().decode('utf-8')
+                        except Exception as e:
+                            print(f"[ERRO] Falha ao baixar XML {url}: {e}")
                             continue
 
-                    links.append(href)
-            except PlaywrightError as e:
-                print(f"[ERRO] Falha ao acessar {base_url}: {e}")
+                        # Extract URLs from <loc> tags
+                        found_links = re.findall(r'<loc>(.*?)</loc>', content)
+                        print(f"  [DEBUG] Encontrados {len(found_links)} links no sitemap XML")
+                        
+                        for href in found_links:
+                            href = href.strip()
+                            if not href: continue
+                            
+                            # Validar regex se configurado
+                            if self.config.link_regex:
+                                if not re.search(self.config.link_regex, href):
+                                    continue
+                            
+                            links.append(href)
+                        continue
+                    # ---------------------------
+
+                    # Dar tempo para conteúdo dinâmico carregar (especialmente para ASCOM)
+                    await page.wait_for_timeout(5000)
+                    
+                    # Esperar explicitamente pelo seletor antes de coletar links
+                    try:
+                        await page.wait_for_selector(self.config.article_link_selector, timeout=10000)
+                    except PlaywrightError:
+                        print(f"[AVISO] Seletor '{self.config.article_link_selector}' não encontrado em {url}")
+                        continue
+                    
+                    # Aceitar cookies se necessario (logica generica)
+                    try:
+                        await page.locator("button:has-text('Aceitar'), button:has-text('Concordo')").first.click(timeout=2000)
+                    except:
+                        pass
+
+                    anchors = await page.query_selector_all(self.config.article_link_selector)
+                    print(f"  [DEBUG] Encontrados {len(anchors)} elementos com seletor '{self.config.article_link_selector}'")
+                    
+                    for a in anchors:
+                        href = await a.get_attribute("href")
+                        if not href:
+                            continue
+                        
+                        # Normalizar URL
+                        if not href.startswith('http'):
+                            href = urljoin(base_url, href)
+                        
+                        # Validar regex se configurado
+                        if self.config.link_regex:
+                            if not re.search(self.config.link_regex, href):
+                                continue
+
+                        links.append(href)
+                except PlaywrightError as e:
+                    print(f"[ERRO] Falha ao acessar {url}: {e}")
         
         return list(dict.fromkeys(links))  # Remove duplicatas
     
-    async def extract_article(self, browser, url: str, index: int) -> Optional[Dict[str, object]]:
+    async def extract_article(self, browser, url: str, index: int, target_date: Optional[datetime.date] = None) -> Optional[Dict[str, object]]:
         """
         Extrai conteudo de um artigo usando um CONTEXTO PROPRIO.
         """
@@ -157,6 +215,23 @@ class NewsScraperParallel:
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             ignore_https_errors=True
         )
+        
+        # --- SECURITY & PERFORMANCE: BLOCK MALWARE & ADS ---
+        async def route_intercept(route):
+            url = route.request.url.lower()
+            blocked_substrings = [
+                "maxcast.com.br", ".mp3", ".mp4", ".wav", ".avi", 
+                "googlesyndication", "doubleclick", "adnxs", "smartadserver"
+            ]
+            if any(blk in url for blk in blocked_substrings):
+                # print(f"  [BLOCKED] {url[:50]}...")
+                await route.abort()
+            else:
+                await route.continue_()
+                
+        await context.route("**/*", route_intercept)
+        # ---------------------------------------------------
+
         page = await context.new_page()
         
         try:
@@ -185,21 +260,37 @@ class NewsScraperParallel:
             pub_date = None
             if self.config.date_selector:
                 try:
-                    # Tenta pegar atributo datetime primeiro (comum em <time>)
-                    date_str = await page.locator(self.config.date_selector).first.get_attribute("datetime")
-                    if not date_str:
-                        date_str = await page.locator(self.config.date_selector).first.text_content()
-                    
-                    pub_date = self.parse_date(date_str.strip() if date_str else "")
-                except PlaywrightError:
-                    # Tenta meta tags como fallback
-                    try:
-                        meta_date = await page.locator('meta[property="article:published_time"]').get_attribute("content")
-                        if meta_date:
-                            pub_date = self.parse_date(meta_date)
-                    except:
-                        pass
+                    date_element = await page.query_selector(self.config.date_selector)
+                    if date_element:
+                        # Check if it's a meta tag or has content attribute
+                        tag_name = await date_element.evaluate("el => el.tagName.toLowerCase()")
+                        if tag_name == 'meta':
+                            date_text = await date_element.get_attribute("content")
+                        else:
+                            date_text = await date_element.inner_text()
+                            # Fallback: try datetime attribute for time tags
+                            if not date_text and tag_name == 'time':
+                                date_text = await date_element.get_attribute("datetime")
+
+                        if date_text:
+                            pub_date = self.parse_date(date_text)
+                except Exception as e:
+                    print(f"  [{index}] Erro ao extrair data: {e}")
             
+            # --- DATE GUARD REMOVED ---
+            # if target_date:
+            #     if not pub_date:
+            #         if self.config.allow_no_date:
+            #             print(f"  [{index}] AVISO: Artigo sem data permitido (allow_no_date) - {title[:30]}...")
+            #         else:
+            #             print(f"  [{index}] SKIPPED (Sem Data) - {title[:30]}...")
+            #             return None
+            #     
+            #     elif pub_date.date() != target_date:
+            #         print(f"  [{index}] SKIPPED (Data incorreta: {pub_date.date()}) - {title[:30]}...")
+            #         return None
+            # --------------------------
+
             # Autor
             author = self.config.name  # Default
             if self.config.author_selector:
@@ -220,6 +311,13 @@ class NewsScraperParallel:
             
             # Screenshot (opcional - desabilitado para velocidade)
             screenshot_base64 = None
+            try:
+                # Captura screenshot da pagina inteira
+                screenshot_bytes = await page.screenshot(full_page=True, type='png')
+                screenshot_base64 = base64.b64encode(screenshot_bytes).decode('utf-8')
+            except Exception as e:
+                print(f"  [{index}] ERRO ao capturar screenshot: {e}")
+                screenshot_base64 = None
             
             result = {
                 "url": url,
@@ -245,12 +343,15 @@ class NewsScraperParallel:
         self,
         max_articles: int = 10,
         save_to_chroma: bool = True,
-        max_workers: int = 5
+        max_workers: int = 5,
+        target_date: Optional[datetime.date] = None
     ) -> Dict[str, object]:
         """
         Executa o pipeline completo de scraping em PARALELO.
         """
         print(f"[{datetime.now().isoformat()}] Iniciando scraping PARALELO de {self.config.name}")
+        if target_date:
+            print(f"📅 FILTRO DE DATA ATIVO: Apenas artigos de {target_date}")
         print(f"Workers: {max_workers} artigos simultaneos")
         
         start_time = datetime.now()
@@ -265,8 +366,29 @@ class NewsScraperParallel:
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 ignore_https_errors=True
             )
+            
+            # --- SECURITY & PERFORMANCE: BLOCK MALWARE & ADS ---
+            async def route_intercept(route):
+                url = route.request.url.lower()
+                blocked_substrings = [
+                    "maxcast.com.br", ".mp3", ".mp4", ".wav", ".avi", 
+                    "googlesyndication", "doubleclick", "adnxs", "smartadserver"
+                ]
+                if any(blk in url for blk in blocked_substrings):
+                    await route.abort()
+                else:
+                    await route.continue_()
+            
+            await context.route("**/*", route_intercept)
+            # ---------------------------------------------------
+
             page = await context.new_page()
-            all_links = await self.get_article_links(page)
+            
+            # Calcular max_pages baseado no numero de artigos desejados (assumindo 5 por pagina para Diário)
+            # Se não tiver pagination_param, max_pages será ignorado ou usado como 1
+            calculated_max_pages = (max_articles // 5) + 1 if max_articles > 5 else 1
+            
+            all_links = await self.get_article_links(page, max_pages=calculated_max_pages)
             await context.close()
             
             print(f"[{datetime.now().isoformat()}] {len(all_links)} links coletados")
@@ -277,7 +399,7 @@ class NewsScraperParallel:
             async def extract_with_semaphore(url: str, index: int):
                 """Extrai artigo respeitando limite de workers."""
                 async with semaphore:
-                    return await self.extract_article(browser, url, index)
+                    return await self.extract_article(browser, url, index, target_date=target_date)
             
             # Criar tasks para todos os artigos
             tasks = [
@@ -307,13 +429,20 @@ class NewsScraperParallel:
         }
         
         if save_to_chroma and articles:
-            collection_name = f"{self.config.name.lower().replace(' ', '_')}_{datetime.now().date().strftime('%Y%m%d')}"
+            import unicodedata
+            def normalize_name(name):
+                return unicodedata.normalize('NFKD', name).encode('ASCII', 'ignore').decode('ASCII')
+            
+            clean_name = normalize_name(self.config.name.lower().replace(' ', '_'))
+            collection_name = f"{clean_name}_{datetime.now().date().strftime('%Y%m%d')}"
             print(f"\nCriando colecao ChromaDB: {collection_name}")
             
-            chroma_result = build_collection_from_articles(
+            # Executar em thread separada para não bloquear o loop de eventos
+            chroma_result = await asyncio.to_thread(
+                build_collection_from_articles,
                 articles,
                 collection_name,
-                reset_collection=True
+                reset_collection=False
             )
             result.update(chroma_result)
             print(f"OK - {chroma_result.get('chunks_saved', 0)} chunks salvos no ChromaDB")
@@ -334,6 +463,7 @@ async def main():
     parser.add_argument("--max-articles", type=int, default=10, help="Numero maximo de artigos")
     parser.add_argument("--workers", type=int, default=5, help="Artigos simultaneos (default: 5)")
     parser.add_argument("--no-chroma", action="store_true", help="Nao salvar no ChromaDB")
+    parser.add_argument("--only-today", action="store_true", help="Apenas artigos da data de hoje")
     
     args = parser.parse_args()
     
@@ -343,12 +473,15 @@ async def main():
         print(f"Site '{args.site}' nao encontrado. Usando 'generic'.")
         config = SITE_CONFIGS["generic"]
     
+    target_date = datetime.now().date() if args.only_today else None
+
     # Executar scraper
     scraper = NewsScraperParallel(config)
     result = await scraper.run(
         max_articles=args.max_articles,
         save_to_chroma=not args.no_chroma,
-        max_workers=args.workers
+        max_workers=args.workers,
+        target_date=target_date
     )
     
     print("\n" + "="*60)

@@ -54,6 +54,57 @@ async def extract_body_text(page: Page, paragraph_selectors: List[str], containe
     return ""
 
 
+def clean_extracted_text(text: str) -> str:
+    """
+    Limpa e normaliza o texto extraido:
+    - Remove espacos excessivos
+    - Remove linhas de ruido (menus, botoes, creditos)
+    - Normaliza quebras de linha
+    """
+    import re
+    if not text: return ""
+
+    # 1. Normalizacao basica
+    # Substitui non-breaking space por espaco
+    text = text.replace("\xa0", " ")
+    
+    # 2. Remover linhas de ruido comuns
+    lines = []
+    for line in text.split('\n'):
+        line = line.strip()
+        
+        # Pular linhas vazias
+        if not line:
+            continue
+            
+        # Pular linhas muito curtas que geralmente sao lixo (ex: "menu", "voltar")
+        if len(line.split()) < 2 and len(line) < 15:
+            # Mas cuidado para não remover titulos curtos ou subtitulos validos
+            # Se comeca com letra maiuscula e nao tem pontuacao no final, pode ser titulo
+            # Por seguranca, vamos remover apenas coisas muito curtas que parecem lixo
+            if len(line) < 5: 
+                continue
+
+        # Regex para remover linhas de metadados/ads comuns
+        # Ex: "Foto: Fulano", "Imagem: Reprodução", "Por Fulano", "Clique aqui"
+        if re.match(r'^(foto|imagem|cr[eé]dito|fonte|por|texto):', line, re.IGNORECASE):
+            continue
+            
+        if re.match(r'^(veja mais|leia tamb[eé]m|siga-nos|compartilhe|clique aqui|saiba mais)', line, re.IGNORECASE):
+            continue
+
+        # Reduzir multiplos espacos dentro da linha
+
+        line = re.sub(r'\s+', ' ', line)
+        
+        lines.append(line)
+
+    # 3. Reconstruir texto com no maximo 2 quebras de linha (paragrafos)
+    cleaned_text = "\n\n".join(lines)
+    
+    return cleaned_text
+
+
 async def extract_body_text_with_retries(page: Page, primary_paragraph_selectors: List[str], primary_container_selectors: List[str], fallback_paragraphs: List[str] = None, fallback_containers: List[str] = None, wait_for: Optional[str] = None, min_length: int = 50) -> str:
     """
     Attempt to extract article body, try multiple strategies if the first extraction returns a short or empty result.
@@ -84,4 +135,10 @@ async def extract_body_text_with_retries(page: Page, primary_paragraph_selectors
     permissive_paragraphs = fallback_paragraphs or ["div.post p", "div.entry p", "p", "article p", "div.content p"]
     permissive_containers = fallback_containers or ["article", "div.entry-content", "div.post-content", "div.content"]
     body = await extract_body_text(page, permissive_paragraphs, permissive_containers, wait_for=wait_for)
+    
+    # --- CLEANING LAYER ---
+    if body:
+        return clean_extracted_text(body)
+        
     return body
+

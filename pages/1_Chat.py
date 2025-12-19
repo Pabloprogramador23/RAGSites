@@ -1,17 +1,20 @@
 import streamlit as st
 from unified_rag import UnifiedRAG
-
+import styles
 
 # Configuração da página
 st.set_page_config(
-    page_title="RAG Unificado - Documentos & Notícias",
-    page_icon="🤖",
+    page_title="Chat - RAG Unificado",
+    page_icon="💬",
     layout="wide"
 )
 
+# Load Global CSS
+styles.load_css()
+
 # Título
-st.title("🤖 Sistema RAG Unificado")
-st.markdown("**Consulte documentos acadêmicos e notícias em tempo real**")
+st.markdown('<h1 class="gradient-text">💬 Chat com Notícias e Documentos</h1>', unsafe_allow_html=True)
+st.markdown("**Tire dúvidas sobre o conteúdo coletado**")
 
 # Sidebar com configurações
 with st.sidebar:
